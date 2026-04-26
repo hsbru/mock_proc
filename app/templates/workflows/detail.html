@@ -1,0 +1,685 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ workflow.name }} — Workflow Engine{% endblock %}
+
+{% block content %}
+<div class="d-flex align-items-center gap-3 mb-4">
+  <a href="{{ url_for('workflow.index') }}" class="btn btn-sm btn-outline-secondary">
+    <i class="bi bi-arrow-left"></i>
+  </a>
+  <div class="flex-grow-1">
+    <div class="d-flex align-items-center gap-2">
+      <h4 class="mb-0">{{ workflow.name }}</h4>
+      {% if workflow.object_type %}
+      <span class="badge bg-info text-dark" style="font-size:0.7rem">
+        <i class="bi bi-box me-1"></i>{{ workflow.object_type }}
+      </span>
+      {% endif %}
+    </div>
+    {% if workflow.description %}
+    <span class="text-muted small">{{ workflow.description }}</span>
+    {% endif %}
+  </div>
+  {% if workflow.steps %}
+  <button class="btn btn-success btn-sm" data-bs-toggle="modal" data-bs-target="#startProcessModal"
+          {% if not workflow.object_type %}title="Set a business object on this workflow to start a process"{% endif %}>
+    <i class="bi bi-play-fill me-1"></i>Start Process
+  </button>
+  {% endif %}
+</div>
+
+<!-- Start Process Modal -->
+<div class="modal fade" id="startProcessModal" tabindex="-1">
+  <div class="modal-dialog modal-sm">
+    <div class="modal-content">
+      <div class="modal-header py-2">
+        <h6 class="modal-title mb-0">Start Process</h6>
+        <button type="button" class="btn-close btn-sm" data-bs-dismiss="modal"></button>
+      </div>
+      <form method="POST" action="{{ url_for('process.start', workflow_id=workflow.id) }}">
+        <div class="modal-body">
+          {% if workflow.object_type %}
+          <p class="mb-1 small text-muted">Creates a new
+            <strong>{{ workflow.object_type }}</strong> and starts the workflow.
+          </p>
+          {% else %}
+          {# Legacy: workflow predates object_type field #}
+          <label class="form-label form-label-sm text-muted">Business Object</label>
+          <select class="form-select form-select-sm" name="object_type" required>
+            <option value="">Select type…</option>
+            {% for etype, emeta in entity_registry.items() %}
+            <option value="{{ etype }}">{{ emeta.label }}</option>
+            {% endfor %}
+          </select>
+          {% endif %}
+        </div>
+        <div class="modal-footer py-2">
+          <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-sm btn-success">
+            <i class="bi bi-play-fill me-1"></i>Start
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<div class="row g-3">
+  <!-- Sidebar: steps + edges -->
+  <div class="col-md-4 col-lg-3">
+
+    <!-- Steps -->
+    <div class="card mb-3">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <span>Steps</span>
+        <button class="btn btn-sm btn-primary py-0 px-2"
+                data-bs-toggle="collapse" data-bs-target="#addStepForm"
+                title="Add step">
+          <i class="bi bi-plus-lg"></i>
+        </button>
+      </div>
+
+      <div class="collapse" id="addStepForm">
+        <div class="card-body border-bottom bg-light">
+          <form method="POST" action="{{ url_for('workflow.add_step', workflow_id=workflow.id) }}">
+            <div class="mb-2">
+              <input type="text" class="form-control form-control-sm" name="name"
+                     id="add-step-name" placeholder="Step name" required>
+            </div>
+            <div class="mb-2">
+              <input type="text" class="form-control form-control-sm" name="description"
+                     placeholder="Description (optional)">
+            </div>
+            <div class="mb-2">
+              <select class="form-select form-select-sm" name="step_type">
+                <option value="task">Task</option>
+                <option value="start">Start</option>
+                <option value="end">End</option>
+                <option value="decision">Decision</option>
+              </select>
+            </div>
+            <div class="mb-2">
+              <select class="form-select form-select-sm" name="impl_type" id="add-impl-type">
+                <option value="">Type…</option>
+                <option value="UI">UI</option>
+                <option value="REST">REST</option>
+                <option value="Merge">Merge</option>
+              </select>
+            </div>
+
+            <!-- Entity browser -->
+            <div class="mb-2">
+              <div class="text-muted mb-1" style="font-size:0.72rem">Entity (optional)</div>
+              <input type="hidden" name="entity_type" id="add-entity-type">
+              {% for ename, emeta in entity_registry.items() %}
+              <div class="entity-row border rounded px-2 py-1 mb-1 d-flex flex-column"
+                   style="cursor:pointer; font-size:0.78rem"
+                   data-entity="{{ ename }}"
+                   onclick="toggleAddEntity('{{ ename }}')">
+                <div class="d-flex justify-content-between align-items-center">
+                  <span class="fw-semibold">{{ emeta.label }}</span>
+                  <span class="text-muted" style="font-size:0.7rem">{{ emeta.fields | join(', ') }}</span>
+                </div>
+                <div class="entity-ui-preview text-primary mt-1" id="add-ui-{{ ename }}"
+                     style="font-size:0.7rem; display:none"></div>
+              </div>
+              {% endfor %}
+            </div>
+
+            <!-- UI selector (shown when impl_type=UI and entity with UIs selected) -->
+            <div id="add-ui-selector" class="mb-2" style="display:none">
+              <div class="text-muted mb-1" style="font-size:0.72rem">UI to display</div>
+              <input type="hidden" name="ui_name" id="add-ui-name">
+              <div id="add-ui-list"></div>
+            </div>
+
+            <button type="submit" class="btn btn-sm btn-primary w-100">Add Step</button>
+          </form>
+        </div>
+      </div>
+
+      <ul class="list-group list-group-flush" id="steps-list">
+        {% for step in workflow.steps %}
+        <li class="list-group-item d-flex justify-content-between align-items-start py-2">
+          <div>
+            <span class="badge me-1
+              {% if step.step_type == 'start' %}bg-success
+              {% elif step.step_type == 'end' %}bg-danger
+              {% elif step.step_type == 'decision' %}bg-warning text-dark
+              {% else %}bg-primary{% endif %}">
+              {{ step.step_type }}
+            </span>
+            <span class="fw-medium">{{ step.name }}</span>
+            {% if step.impl_type %}
+            <span class="badge bg-secondary ms-1" style="font-size:0.65rem">{{ step.impl_type }}</span>
+            {% endif %}
+            {% if step.entity_type %}
+            <span class="badge bg-info text-dark ms-1" style="font-size:0.65rem">{{ step.entity_type }}</span>
+            {% endif %}
+            {% if step.ui_name %}
+            <span class="badge bg-light text-dark border ms-1" style="font-size:0.65rem">{{ step.ui_name }}</span>
+            {% endif %}
+            {% if step.description %}
+            <br><small class="text-muted ms-1">{{ step.description }}</small>
+            {% endif %}
+          </div>
+          <div class="d-flex gap-1 ms-1">
+            <button class="btn btn-sm btn-outline-secondary py-0 px-1"
+                    onclick="openEditStep(this)"
+                    data-id="{{ step.id }}"
+                    data-name="{{ step.name }}"
+                    data-description="{{ step.description or '' }}"
+                    data-type="{{ step.step_type }}"
+                    data-impl-type="{{ step.impl_type or '' }}"
+                    data-entity-type="{{ step.entity_type or '' }}"
+                    data-ui-name="{{ step.ui_name or '' }}">
+              <i class="bi bi-pencil" style="font-size:0.7rem"></i>
+            </button>
+            <button class="btn btn-sm btn-outline-danger py-0 px-1"
+                    onclick="deleteStep({{ step.id }})">
+              <i class="bi bi-x-lg" style="font-size:0.7rem"></i>
+            </button>
+          </div>
+        </li>
+        {% else %}
+        <li class="list-group-item text-muted small fst-italic">No steps yet</li>
+        {% endfor %}
+      </ul>
+    </div>
+
+    <!-- Edges -->
+    <div class="card">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <span>Edges</span>
+        <button class="btn btn-sm btn-primary py-0 px-2"
+                data-bs-toggle="collapse" data-bs-target="#addEdgeForm"
+                title="Add edge">
+          <i class="bi bi-plus-lg"></i>
+        </button>
+      </div>
+
+      <div class="collapse" id="addEdgeForm">
+        <div class="card-body border-bottom bg-light">
+          <form method="POST" action="{{ url_for('workflow.add_edge', workflow_id=workflow.id) }}">
+            <div class="mb-2">
+              <select class="form-select form-select-sm" name="source_step_id" required>
+                <option value="">From step…</option>
+                {% for step in workflow.steps %}
+                <option value="{{ step.id }}">{{ step.name }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="mb-2">
+              <select class="form-select form-select-sm" name="target_step_id" required>
+                <option value="">To step…</option>
+                {% for step in workflow.steps %}
+                <option value="{{ step.id }}">{{ step.name }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="mb-2">
+              <input type="text" class="form-control form-control-sm" name="name"
+                     placeholder="Label (optional)">
+            </div>
+            <div class="mb-2">
+              <input type="text" class="form-control form-control-sm" name="condition"
+                     placeholder="Condition (optional)">
+            </div>
+            <div class="mb-2">
+              <div class="d-flex justify-content-between align-items-center mb-1">
+                <span class="text-muted" style="font-size:0.75rem">State Updates</span>
+                <button type="button" class="btn btn-outline-secondary py-0 px-1"
+                        style="font-size:0.7rem" onclick="addStateRow()">
+                  <i class="bi bi-plus"></i> field
+                </button>
+              </div>
+              <div id="state-rows"></div>
+              <input type="hidden" name="state_updates" id="state-updates-input">
+            </div>
+            <button type="submit" class="btn btn-sm btn-primary w-100"
+                    onclick="serializeStateUpdates()">Add Edge</button>
+          </form>
+        </div>
+      </div>
+
+      <ul class="list-group list-group-flush">
+        {% for edge in workflow.edges %}
+        <li class="list-group-item d-flex justify-content-between align-items-start py-2">
+          <div class="small">
+            <span class="fw-medium">{{ edge.source_step.name }}</span>
+            <i class="bi bi-arrow-right mx-1 text-muted"></i>
+            <span class="fw-medium">{{ edge.target_step.name }}</span>
+            {% if edge.name %}
+            <br><span class="text-muted ms-1">{{ edge.name }}</span>
+            {% endif %}
+            {% if edge.condition %}
+            <br><code class="small text-danger">if: {{ edge.condition }}</code>
+            {% endif %}
+            {% if edge.state_updates_dict %}
+            <br>
+            {% for k, v in edge.state_updates_dict.items() %}
+            <span class="badge bg-info text-dark me-1" style="font-size:0.65rem">{{ k }} = {{ v }}</span>
+            {% endfor %}
+            {% endif %}
+          </div>
+          <div class="d-flex gap-1 ms-1">
+            <button class="btn btn-sm btn-outline-secondary py-0 px-1"
+                    onclick="openEditEdge(this)"
+                    data-id="{{ edge.id }}"
+                    data-source="{{ edge.source_step_id }}"
+                    data-target="{{ edge.target_step_id }}"
+                    data-name="{{ edge.name or '' }}"
+                    data-condition="{{ edge.condition or '' }}"
+                    data-state-updates="{{ edge.state_updates or '' }}">
+              <i class="bi bi-pencil" style="font-size:0.7rem"></i>
+            </button>
+            <button class="btn btn-sm btn-outline-danger py-0 px-1"
+                    onclick="deleteEdge({{ edge.id }})">
+              <i class="bi bi-x-lg" style="font-size:0.7rem"></i>
+            </button>
+          </div>
+        </li>
+        {% else %}
+        <li class="list-group-item text-muted small fst-italic">No edges yet</li>
+        {% endfor %}
+      </ul>
+    </div>
+
+  </div>
+
+  <!-- DAG visualization -->
+  <div class="col-md-8 col-lg-9">
+    <div class="card">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <span>DAG Visualization</span>
+        <div class="btn-group btn-group-sm">
+          <button class="btn btn-outline-secondary" onclick="fitGraph()" title="Fit to screen">
+            <i class="bi bi-fullscreen"></i>
+          </button>
+          <button class="btn btn-outline-secondary" id="layoutBtn" onclick="toggleLayout()" title="Toggle layout">
+            <i class="bi bi-shuffle"></i>
+          </button>
+        </div>
+      </div>
+      <div id="dag-container" style="height: 560px;"></div>
+      <div class="card-footer text-muted small bg-transparent d-flex gap-3">
+        <span><span class="badge bg-success">start</span></span>
+        <span><span class="badge bg-primary">task</span></span>
+        <span><span class="badge bg-warning text-dark">decision</span></span>
+        <span><span class="badge bg-danger">end</span></span>
+        <span class="ms-auto fst-italic">Scroll to zoom · Drag to pan</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Edit Step Modal -->
+<div class="modal fade" id="editStepModal" tabindex="-1">
+  <div class="modal-dialog modal-sm">
+    <div class="modal-content">
+      <div class="modal-header py-2">
+        <h6 class="modal-title mb-0">Edit Step</h6>
+        <button type="button" class="btn-close btn-sm" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="edit-step-id">
+        <div class="mb-2">
+          <input type="text" class="form-control form-control-sm" id="edit-step-name"
+                 placeholder="Step name" required>
+        </div>
+        <div class="mb-2">
+          <input type="text" class="form-control form-control-sm" id="edit-step-description"
+                 placeholder="Description (optional)">
+        </div>
+        <div class="mb-2">
+          <select class="form-select form-select-sm" id="edit-step-type">
+            <option value="task">Task</option>
+            <option value="start">Start</option>
+            <option value="end">End</option>
+            <option value="decision">Decision</option>
+          </select>
+        </div>
+        <div class="mb-2">
+          <select class="form-select form-select-sm" id="edit-step-impl-type">
+            <option value="">Type…</option>
+            <option value="UI">UI</option>
+            <option value="REST">REST</option>
+            <option value="Merge">Merge</option>
+          </select>
+        </div>
+        <div class="mb-2">
+          <select class="form-select form-select-sm" id="edit-step-entity-type"
+                  onchange="populateEditUiNames(this.value, '')">
+            <option value="">Entity (optional)…</option>
+            {% for ename, emeta in entity_registry.items() %}
+            <option value="{{ ename }}">{{ emeta.label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div id="edit-ui-name-row" style="display:none">
+          <select class="form-select form-select-sm" id="edit-step-ui-name">
+            <option value="">Any (step-name based)</option>
+          </select>
+        </div>
+      </div>
+      <div class="modal-footer py-2">
+        <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button type="button" class="btn btn-sm btn-primary" onclick="saveStep()">Save</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Edit Edge Modal -->
+<div class="modal fade" id="editEdgeModal" tabindex="-1">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header py-2">
+        <h6 class="modal-title mb-0">Edit Edge</h6>
+        <button type="button" class="btn-close btn-sm" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="edit-edge-id">
+        <div class="row g-2 mb-2">
+          <div class="col">
+            <label class="form-label form-label-sm text-muted mb-1">From</label>
+            <select class="form-select form-select-sm" id="edit-edge-source">
+              {% for step in workflow.steps %}
+              <option value="{{ step.id }}">{{ step.name }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col">
+            <label class="form-label form-label-sm text-muted mb-1">To</label>
+            <select class="form-select form-select-sm" id="edit-edge-target">
+              {% for step in workflow.steps %}
+              <option value="{{ step.id }}">{{ step.name }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+        <div class="mb-2">
+          <input type="text" class="form-control form-control-sm" id="edit-edge-name"
+                 placeholder="Label (optional)">
+        </div>
+        <div class="mb-2">
+          <input type="text" class="form-control form-control-sm" id="edit-edge-condition"
+                 placeholder="Condition (optional)">
+        </div>
+        <div>
+          <div class="d-flex justify-content-between align-items-center mb-1">
+            <span class="text-muted" style="font-size:0.75rem">State Updates</span>
+            <button type="button" class="btn btn-outline-secondary py-0 px-1"
+                    style="font-size:0.7rem" onclick="addEditStateRow()">
+              <i class="bi bi-plus"></i> field
+            </button>
+          </div>
+          <div id="edit-state-rows"></div>
+        </div>
+      </div>
+      <div class="modal-footer py-2">
+        <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button type="button" class="btn btn-sm btn-primary" onclick="saveEdge()">Save</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script src="https://unpkg.com/dagre@0.8.5/dist/dagre.min.js"></script>
+<script src="https://unpkg.com/vis-network@9.1.9/standalone/umd/vis-network.min.js"></script>
+<script src="{{ url_for('static', filename='js/graph.js') }}"></script>
+<script>
+const WORKFLOW_ID = {{ workflow.id }};
+initGraph(WORKFLOW_ID);
+
+function deleteStep(id) {
+  if (!confirm('Delete this step and all its connected edges?')) return;
+  fetch(`/workflows/{{ workflow.id }}/steps/${id}`, { method: 'DELETE' })
+    .then(r => r.json())
+    .then(() => location.reload());
+}
+
+function deleteEdge(id) {
+  fetch(`/workflows/{{ workflow.id }}/edges/${id}`, { method: 'DELETE' })
+    .then(r => r.json())
+    .then(() => location.reload());
+}
+
+function addStateRow() {
+  const container = document.getElementById('state-rows');
+  const row = document.createElement('div');
+  row.className = 'd-flex gap-1 mb-1 state-row';
+  row.innerHTML = `
+    <input type="text" class="form-control form-control-sm state-key" placeholder="key" style="width:42%">
+    <input type="text" class="form-control form-control-sm state-val" placeholder="value" style="width:42%">
+    <button type="button" class="btn btn-sm btn-outline-danger py-0 px-1"
+            onclick="this.closest('.state-row').remove()">
+      <i class="bi bi-x-lg" style="font-size:0.65rem"></i>
+    </button>`;
+  container.appendChild(row);
+}
+
+function serializeStateUpdates() {
+  const rows = document.querySelectorAll('.state-row');
+  const obj = {};
+  rows.forEach(row => {
+    const k = row.querySelector('.state-key').value.trim();
+    const v = row.querySelector('.state-val').value.trim();
+    if (k) obj[k] = v;
+  });
+  document.getElementById('state-updates-input').value =
+    Object.keys(obj).length ? JSON.stringify(obj) : '';
+}
+
+// ── Step edit ────────────────────────────────────────────────────────────────
+
+let editStepModal = null;
+
+function openEditStep(btn) {
+  const { id, name, description, type, implType, entityType, uiName } = btn.dataset;
+  document.getElementById('edit-step-id').value = id;
+  document.getElementById('edit-step-name').value = name;
+  document.getElementById('edit-step-description').value = description;
+  document.getElementById('edit-step-type').value = type;
+  document.getElementById('edit-step-impl-type').value = implType;
+  document.getElementById('edit-step-entity-type').value = entityType;
+  populateEditUiNames(entityType, uiName);
+  (editStepModal ??= new bootstrap.Modal('#editStepModal')).show();
+}
+
+function populateEditUiNames(entityType, currentUiName) {
+  const select = document.getElementById('edit-step-ui-name');
+  const row = document.getElementById('edit-ui-name-row');
+  select.innerHTML = '<option value="">Any (step-name based)</option>';
+  const uis = ENTITY_META[entityType]?.uis ?? {};
+  const seen = new Set();
+  Object.values(uis).forEach(list => list.forEach(u => {
+    if (!seen.has(u.name)) {
+      seen.add(u.name);
+      const opt = document.createElement('option');
+      opt.value = u.name;
+      opt.textContent = u.name;
+      select.appendChild(opt);
+    }
+  }));
+  row.style.display = seen.size ? '' : 'none';
+  select.value = currentUiName || '';
+}
+
+function saveStep() {
+  const id = document.getElementById('edit-step-id').value;
+  fetch(`/workflows/{{ workflow.id }}/steps/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: document.getElementById('edit-step-name').value.trim(),
+      description: document.getElementById('edit-step-description').value.trim(),
+      step_type: document.getElementById('edit-step-type').value,
+      impl_type: document.getElementById('edit-step-impl-type').value,
+      entity_type: document.getElementById('edit-step-entity-type').value,
+      ui_name: document.getElementById('edit-step-ui-name').value,
+    }),
+  }).then(r => r.json()).then(() => location.reload());
+}
+
+// ── Add-step entity browser ──────────────────────────────────────────────────
+
+const ENTITY_META = {{ entity_registry | tojson }};
+
+function toggleAddEntity(name) {
+  const hidden = document.getElementById('add-entity-type');
+  const alreadySelected = hidden.value === name;
+  hidden.value = alreadySelected ? '' : name;
+  document.querySelectorAll('.entity-row').forEach(row => {
+    const mine = row.dataset.entity === name && !alreadySelected;
+    row.classList.toggle('border-primary', mine);
+    row.classList.toggle('bg-primary-subtle', mine);
+  });
+  refreshEntityUiPreviews();
+  updateAddUiSelector();
+}
+
+function updateAddUiSelector() {
+  const implType = document.getElementById('add-impl-type').value;
+  const entityType = document.getElementById('add-entity-type').value;
+  const container = document.getElementById('add-ui-selector');
+  const hidden = document.getElementById('add-ui-name');
+
+  if (implType !== 'UI' || !entityType) {
+    container.style.display = 'none';
+    hidden.value = '';
+    return;
+  }
+
+  const uis = ENTITY_META[entityType]?.uis ?? {};
+  const seen = new Set();
+  const allUis = [];
+  Object.values(uis).forEach(list => list.forEach(u => {
+    if (!seen.has(u.name)) { seen.add(u.name); allUis.push(u.name); }
+  }));
+
+  if (!allUis.length) {
+    container.style.display = 'none';
+    hidden.value = '';
+    return;
+  }
+
+  container.style.display = '';
+  const list = document.getElementById('add-ui-list');
+  const current = hidden.value;
+  list.innerHTML = '';
+  allUis.forEach(uiName => {
+    const row = document.createElement('div');
+    row.className = 'ui-select-row border rounded px-2 py-1 mb-1';
+    row.style.cssText = 'cursor:pointer; font-size:0.78rem';
+    row.dataset.uiName = uiName;
+    row.textContent = uiName;
+    if (current === uiName) row.classList.add('border-primary', 'bg-primary-subtle');
+    row.onclick = () => selectAddUi(uiName);
+    list.appendChild(row);
+  });
+}
+
+function selectAddUi(name) {
+  const hidden = document.getElementById('add-ui-name');
+  const alreadySelected = hidden.value === name;
+  hidden.value = alreadySelected ? '' : name;
+  document.querySelectorAll('.ui-select-row').forEach(row => {
+    const mine = row.dataset.uiName === name && !alreadySelected;
+    row.classList.toggle('border-primary', mine);
+    row.classList.toggle('bg-primary-subtle', mine);
+  });
+}
+
+function refreshEntityUiPreviews() {
+  const stepName = (document.getElementById('add-step-name')?.value ?? '').trim().toLowerCase();
+  Object.entries(ENTITY_META).forEach(([ename, emeta]) => {
+    const div = document.getElementById(`add-ui-${ename}`);
+    if (!div) return;
+    const uis = emeta.uis[stepName] ?? [];
+    if (uis.length) {
+      div.style.display = '';
+      div.innerHTML = uis.map(u => {
+        const acts = u.actions.map(a =>
+          `<span class="badge bg-${a.style} me-1" style="font-size:0.6rem">${a.name}</span>`
+        ).join('');
+        return `<i class="bi bi-window me-1"></i><strong>${u.name}</strong> ${acts}`;
+      }).join('<br>');
+    } else {
+      div.style.display = 'none';
+      div.innerHTML = '';
+    }
+  });
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  const nameInput = document.getElementById('add-step-name');
+  if (nameInput) nameInput.addEventListener('input', refreshEntityUiPreviews);
+  const implTypeSelect = document.getElementById('add-impl-type');
+  if (implTypeSelect) implTypeSelect.addEventListener('change', updateAddUiSelector);
+});
+
+// ── Edge edit ────────────────────────────────────────────────────────────────
+
+let editEdgeModal = null;
+
+function openEditEdge(btn) {
+  const { id, source, target, name, condition, stateUpdates } = btn.dataset;
+  document.getElementById('edit-edge-id').value = id;
+  document.getElementById('edit-edge-source').value = source;
+  document.getElementById('edit-edge-target').value = target;
+  document.getElementById('edit-edge-name').value = name;
+  document.getElementById('edit-edge-condition').value = condition;
+
+  const container = document.getElementById('edit-state-rows');
+  container.innerHTML = '';
+  if (stateUpdates) {
+    try {
+      Object.entries(JSON.parse(stateUpdates)).forEach(([k, v]) => addEditStateRow(k, v));
+    } catch (_) {}
+  }
+
+  (editEdgeModal ??= new bootstrap.Modal('#editEdgeModal')).show();
+}
+
+function addEditStateRow(key = '', val = '') {
+  const container = document.getElementById('edit-state-rows');
+  const row = document.createElement('div');
+  row.className = 'd-flex gap-1 mb-1 edit-state-row';
+  row.innerHTML = `
+    <input type="text" class="form-control form-control-sm edit-state-key"
+           placeholder="key" value="${key.replace(/"/g, '&quot;')}" style="width:42%">
+    <input type="text" class="form-control form-control-sm edit-state-val"
+           placeholder="value" value="${val.replace(/"/g, '&quot;')}" style="width:42%">
+    <button type="button" class="btn btn-sm btn-outline-danger py-0 px-1"
+            onclick="this.closest('.edit-state-row').remove()">
+      <i class="bi bi-x-lg" style="font-size:0.65rem"></i>
+    </button>`;
+  container.appendChild(row);
+}
+
+function saveEdge() {
+  const id = document.getElementById('edit-edge-id').value;
+  const stateObj = {};
+  document.querySelectorAll('.edit-state-row').forEach(row => {
+    const k = row.querySelector('.edit-state-key').value.trim();
+    const v = row.querySelector('.edit-state-val').value.trim();
+    if (k) stateObj[k] = v;
+  });
+  fetch(`/workflows/{{ workflow.id }}/edges/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      source_step_id: parseInt(document.getElementById('edit-edge-source').value),
+      target_step_id: parseInt(document.getElementById('edit-edge-target').value),
+      name: document.getElementById('edit-edge-name').value.trim(),
+      condition: document.getElementById('edit-edge-condition').value.trim(),
+      state_updates: Object.keys(stateObj).length ? JSON.stringify(stateObj) : '',
+    }),
+  }).then(r => r.json()).then(() => location.reload());
+}
+</script>
+{% endblock %}

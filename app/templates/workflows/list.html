@@ -1,0 +1,98 @@
+{% extends 'base.html' %}
+
+{% block title %}Workflows — Workflow Engine{% endblock %}
+
+{% block content %}
+<div class="row g-4">
+  <div class="col-md-4 col-lg-3">
+    <div class="card">
+      <div class="card-header">New Workflow</div>
+      <div class="card-body">
+        <form method="POST" action="{{ url_for('workflow.create_workflow') }}">
+          <div class="mb-3">
+            <input type="text" class="form-control" name="name" placeholder="Workflow name" required>
+          </div>
+          <div class="mb-3">
+            <textarea class="form-control" name="description" placeholder="Description (optional)" rows="2"></textarea>
+          </div>
+          <div class="mb-3">
+            <select class="form-select" name="object_type" required>
+              <option value="">Business object…</option>
+              {% for etype, emeta in entity_registry.items() %}
+              <option value="{{ etype }}">{{ emeta.label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <button type="submit" class="btn btn-primary w-100">
+            <i class="bi bi-plus-lg me-1"></i>Create
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-md-8 col-lg-9">
+    <h5 class="mb-3 text-muted fw-normal">
+      {{ workflows|length }} workflow{{ 's' if workflows|length != 1 }}
+    </h5>
+    {% if workflows %}
+    <div class="row g-3">
+      {% for wf in workflows %}
+      <div class="col-md-6 col-xl-4">
+        <div class="card workflow-card h-100">
+          <div class="card-body">
+            <div class="d-flex justify-content-between align-items-start mb-2">
+              <a href="{{ url_for('workflow.detail', workflow_id=wf.id) }}"
+                 class="fw-semibold text-decoration-none text-dark stretched-link">
+                {{ wf.name }}
+              </a>
+              <button class="btn btn-sm btn-outline-danger py-0 px-1 position-relative"
+                      style="z-index:1"
+                      onclick="deleteWorkflow({{ wf.id }}, event)">
+                <i class="bi bi-trash3"></i>
+              </button>
+            </div>
+            {% if wf.description %}
+            <p class="text-muted small mb-2">{{ wf.description }}</p>
+            {% endif %}
+            {% if wf.object_type %}
+            <span class="badge bg-info text-dark mb-2" style="font-size:0.7rem">
+              <i class="bi bi-box me-1"></i>{{ wf.object_type }}
+            </span>
+            {% endif %}
+            <div class="text-muted small">
+              <i class="bi bi-circle-fill me-1" style="font-size:0.5rem"></i>
+              {{ wf.steps|length }} step{{ 's' if wf.steps|length != 1 }}
+              &nbsp;&middot;&nbsp;
+              <i class="bi bi-arrow-right me-1"></i>
+              {{ wf.edges|length }} edge{{ 's' if wf.edges|length != 1 }}
+            </div>
+          </div>
+          <div class="card-footer text-muted small bg-transparent">
+            Created {{ wf.created_at.strftime('%b %d, %Y') }}
+          </div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="text-center py-5 text-muted">
+      <i class="bi bi-diagram-3 fs-1 d-block mb-2"></i>
+      No workflows yet. Create one to get started.
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function deleteWorkflow(id, e) {
+  e.preventDefault();
+  if (!confirm('Delete this workflow and all its steps?')) return;
+  fetch(`/workflows/${id}`, { method: 'DELETE' })
+    .then(r => r.json())
+    .then(() => location.reload());
+}
+</script>
+{% endblock %}

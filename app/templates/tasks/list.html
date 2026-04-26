@@ -1,0 +1,64 @@
+{% extends 'base.html' %}
+
+{% block title %}Task List — Workflow Engine{% endblock %}
+
+{% block content %}
+<div class="d-flex align-items-center justify-content-between mb-4">
+  <h4 class="mb-0">Task List</h4>
+  <span class="badge bg-primary fs-6">{{ tasks|length }} pending</span>
+</div>
+
+{% if tasks %}
+<div class="list-group">
+  {% for task in tasks %}
+  <form method="POST" action="{{ url_for('process.claim_task', task_id=task.id) }}"
+        style="display:contents">
+    <button type="submit"
+            class="list-group-item list-group-item-action d-flex align-items-center gap-3 py-3">
+
+      <div class="flex-grow-1 text-start">
+        <div class="d-flex align-items-center gap-2 mb-1">
+          <span class="fw-semibold">{{ task.step.name }}</span>
+          {% if task.step.impl_type %}
+          <span class="badge bg-secondary" style="font-size:0.65rem">{{ task.step.impl_type }}</span>
+          {% endif %}
+          <span class="badge
+            {% if task.step.step_type == 'start' %}bg-success
+            {% elif task.step.step_type == 'end' %}bg-danger
+            {% elif task.step.step_type == 'decision' %}bg-warning text-dark
+            {% else %}bg-primary{% endif %}" style="font-size:0.65rem">
+            {{ task.step.step_type }}
+          </span>
+        </div>
+        <div class="text-muted small">
+          <i class="bi bi-diagram-3 me-1"></i>{{ task.process.workflow.name }}
+          &nbsp;&middot;&nbsp;
+          <i class="bi bi-box me-1"></i>{{ task.process.object_type }} #{{ task.process.object_id }}
+        </div>
+      </div>
+
+      <div class="text-end text-nowrap">
+        {% if task.assigned_to %}
+        <div class="small mb-1
+          {% if task.assigned_to_id == current_user.id %}text-primary{% else %}text-muted{% endif %}">
+          <i class="bi bi-person-fill me-1"></i>{{ task.assigned_to.username }}
+        </div>
+        {% endif %}
+        <div class="text-muted small">
+          {{ task.created_at.strftime('%b %d %H:%M') }}
+          <i class="bi bi-chevron-right ms-1" style="font-size:0.7rem"></i>
+        </div>
+      </div>
+
+    </button>
+  </form>
+  {% endfor %}
+</div>
+
+{% else %}
+<div class="text-center py-5 text-muted">
+  <i class="bi bi-inbox fs-1 d-block mb-2"></i>
+  No pending tasks.
+</div>
+{% endif %}
+{% endblock %}

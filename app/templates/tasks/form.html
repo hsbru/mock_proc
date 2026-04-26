@@ -1,0 +1,142 @@
+{% extends 'base.html' %}
+
+{% block title %}{{ task.step.name }} — Task{% endblock %}
+
+{% block content %}
+<div class="d-flex align-items-center gap-3 mb-4">
+  <a href="{{ url_for('process.task_list') }}" class="btn btn-sm btn-outline-secondary">
+    <i class="bi bi-arrow-left"></i>
+  </a>
+  <div>
+    <div class="d-flex align-items-center gap-2">
+      <h5 class="mb-0">{{ task.step.name }}</h5>
+      {% if task.step.impl_type %}
+      <span class="badge bg-secondary" style="font-size:0.7rem">{{ task.step.impl_type }}</span>
+      {% endif %}
+      <span class="badge
+        {% if task.step.step_type == 'start' %}bg-success
+        {% elif task.step.step_type == 'end' %}bg-danger
+        {% elif task.step.step_type == 'decision' %}bg-warning text-dark
+        {% else %}bg-primary{% endif %}" style="font-size:0.7rem">
+        {{ task.step.step_type }}
+      </span>
+    </div>
+    <div class="text-muted small mt-1">
+      <i class="bi bi-diagram-3 me-1"></i>{{ task.process.workflow.name }}
+      &nbsp;&middot;&nbsp;
+      <i class="bi bi-box me-1"></i>{{ task.process.object_type }} #{{ task.process.object_id }}
+      &nbsp;&middot;&nbsp;
+      <i class="bi bi-person-fill me-1"></i>{{ task.assigned_to.username }}
+    </div>
+  </div>
+</div>
+
+<div class="row justify-content-center">
+  <div class="col-12 col-md-8 col-lg-6">
+    <div class="card">
+      <div class="card-body">
+
+        {% if uis %}
+
+        {# Shared edge selector — mirrored into each form via JS #}
+        {% if edges|length > 1 %}
+        <div class="mb-4">
+          <label class="form-label form-label-sm text-muted mb-1">Choose next step</label>
+          {% for edge in edges %}
+          <div class="form-check">
+            <input class="form-check-input" type="radio"
+                   name="edge_grp" value="{{ edge.id }}"
+                   id="edge-{{ edge.id }}"
+                   {% if loop.first %}checked{% endif %}>
+            <label class="form-check-label small" for="edge-{{ edge.id }}">
+              {% if edge.name %}{{ edge.name }} → {% endif %}{{ edge.target_step.name }}
+            </label>
+          </div>
+          {% endfor %}
+        </div>
+        {% endif %}
+
+        {% for ui in uis %}
+        <div class="{% if not loop.last %}border-bottom mb-4 pb-4{% endif %}">
+
+          <div class="fw-medium small mb-2 text-muted">
+            <i class="bi bi-window me-1"></i>{{ ui.name }}
+          </div>
+
+          <form method="POST" action="{{ url_for('process.submit_task') }}">
+            <input type="hidden" name="process_token" value="{{ process_token }}">
+            <input type="hidden" name="ui_name" value="{{ ui.name }}">
+            {% if edges|length > 1 %}
+            <input type="hidden" name="edge_id" class="edge-mirror" value="{{ edges[0].id }}">
+            {% endif %}
+
+            {% if ui.name == 'Add Note' %}
+            <textarea class="form-control mb-3" name="note"
+                      rows="4" placeholder="Note…"></textarea>
+            {% elif ui.name == 'Add Reference' %}
+            <input type="text" class="form-control mb-3"
+                   name="reference" placeholder="Reference…">
+            {% endif %}
+
+            <div class="d-flex gap-2">
+              {% for action in ui.actions %}
+              <button type="submit" name="action_name" value="{{ action.name }}"
+                      class="btn btn-{{ action.style }} flex-grow-1">
+                {{ action.name }}
+              </button>
+              {% endfor %}
+            </div>
+          </form>
+
+        </div>
+        {% endfor %}
+
+        {% else %}
+
+        {# Generic complete — no UI metadata defined for this step #}
+        <form method="POST" action="{{ url_for('process.submit_task') }}">
+          <input type="hidden" name="process_token" value="{{ process_token }}">
+
+          {% if edges|length > 1 %}
+          <div class="mb-4">
+            <label class="form-label form-label-sm text-muted mb-1">Choose next step</label>
+            {% for edge in edges %}
+            <div class="form-check">
+              <input class="form-check-input" type="radio" name="edge_id"
+                     value="{{ edge.id }}" id="edge-{{ edge.id }}"
+                     {% if loop.first %}checked{% endif %}>
+              <label class="form-check-label small" for="edge-{{ edge.id }}">
+                {% if edge.name %}{{ edge.name }} → {% endif %}{{ edge.target_step.name }}
+                {% if edge.condition %}
+                <span class="text-danger fst-italic">(if: {{ edge.condition }})</span>
+                {% endif %}
+              </label>
+            </div>
+            {% endfor %}
+          </div>
+          {% endif %}
+
+          <button type="submit" name="action_name" value="Complete"
+                  class="btn btn-success w-100">
+            <i class="bi bi-check-lg me-1"></i>Complete
+          </button>
+        </form>
+
+        {% endif %}
+
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.querySelectorAll('[name="edge_grp"]').forEach(radio => {
+  radio.addEventListener('change', () => {
+    document.querySelectorAll('.edge-mirror')
+            .forEach(h => h.value = radio.value);
+  });
+});
+</script>
+{% endblock %}
